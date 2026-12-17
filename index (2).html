@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skin Wars: Overwatch theme finder</title>
+<style>
+:root{--bg:#10141d;--card:#1a2130;--line:#2c3650;--text:#eef2fa;--mute:#94a0ba;--hot:#f99e1a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+header{padding:28px 16px 8px;text-align:center}
+h1{margin:0;font-size:clamp(34px,8vw,64px);font-style:italic;font-weight:900;text-transform:uppercase}
+h1 span{color:var(--hot)}
+header p,footer,#status{color:var(--mute)}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px}
+.row{max-width:900px;margin:0 auto 8px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+input,select,button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+#theme{flex:1;min-width:200px;font-size:18px}
+button{cursor:pointer}button:hover,button.on{border-color:var(--hot);color:var(--hot)}
+.chip{padding:4px 12px;border-radius:99px;font-size:13px}
+#status{text-align:center;margin:12px}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;padding:0 16px 30px;max-width:1300px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.card h2{margin:0;font-size:18px;display:flex;justify-content:space-between;gap:6px}
+.card h2 small{color:var(--mute);font-weight:400;font-size:12px}
+.card select{width:100%}
+.pic{aspect-ratio:1;width:100%;object-fit:contain;background:#0b0e15;border-radius:8px}
+.name{font-weight:700;color:var(--hot);text-align:center}
+.tools{display:flex;gap:6px}.tools button{flex:1;font-size:13px;padding:6px}
+footer{text-align:center;font-size:12px;padding:20px}
+#gate{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+#gate[hidden]{display:none}
+#bar{width:min(420px,90%);height:14px;accent-color:var(--hot)}
+</style>
+</head>
+<body>
+<div id="gate">
+  <h1>Skin <span style="color:var(--hot)">Wars</span></h1>
+  <p id="gatemsg">Loading skins...</p>
+  <progress id="bar"></progress>
+  <button id="skip">Skip and open the site now</button>
+</div>
+<header>
+  <h1>Skin <span>Wars</span></h1>
+  <p>Type any theme. AI looks at the skins and sorts the best ones to the top.</p>
+</header>
+<div class="bar">
+  <div class="row">
+    <input id="theme" list="themes" placeholder="Theme: halloween, beach, knight, pirate..." autocomplete="off">
+    <datalist id="themes"></datalist>
+    <select id="role"><option value="">All roles</option><option>Tank</option><option>Damage</option><option>Support</option></select>
+    <button id="random">Random theme</button>
+    <button id="refresh">Update skins</button>
+    <button id="save" hidden title="For the site owner">Save AI index</button>
+  </div>
+  <div class="row" id="chips"></div>
+</div>
+<div id="status" aria-live="polite">Loading skins...</div>
+<main id="grid"></main>
+<footer>Unofficial fan site, not affiliated with or endorsed by Blizzard Entertainment. Overwatch and its art belong to Blizzard.<br>
+Skin list and pictures load from the <a style="color:inherit" href="https://overwatch.fandom.com/wiki/Heroes_skins">Overwatch Wiki on Fandom</a>.</footer>
+<script>
+const API = "https://overwatch.fandom.com/api.php";
+const ROSTER = {
+  Tank: ["D.Mon","D.Va","Domina","Doomfist","Hazard","Junker Queen","Mauga","Orisa","Ramattra","Reinhardt","Roadhog","Sigma","Winston","Wrecking Ball","Zarya"],
+  Damage: ["Anran","Ashe","Bastion","Cassidy","Echo","Emre","Freja","Genji","Hanzo","Hudson","Junkrat","Mei","Pharah","Reaper","Shion","Sierra","Sojourn","Soldier: 76","Symmetra","Torbjörn","Tracer","Vendetta","Venture","Widowmaker"],
+  Support: ["Ana","Baptiste","Brigitte","Doctrine","Illari","Jetpack Cat","Juno","Kiriko","Lifeweaver","Lúcio","Mercy","Mizuki","Moira","Sombra","Wuyang","Zenyatta"]
+};
+// Other spellings the wiki may use in file and category names
+const ALIAS = {"Soldier: 76":["Soldier 76","Soldier- 76"],"Torbjörn":["Torbjorn"],"Lúcio":["Lucio"]};
+// A theme also matches these words found in skin names. Add your own here.
+const THEMES = {
+  colorful:"rainbow,carnival,confetti,candy,pop,neon,festival,fiesta,paint,graffiti",
+  halloween:"witch,pumpkin,vampire,zombie,ghost,skeleton,skull,monster,mummy,dracula,werewolf,reaper,spooky,frankenstein,banshee,haunted,demon,bone,necro",
+  christmas:"santa,elf,snow,frost,winter,holiday,jingle,reindeer,nutcracker,krampus,gingerbread,cocoa,sleigh,yeti,ice,mrs. claus,rime",
+  beach:"beach,summer,lifeguard,surf,swim,tropical,pool,sun,wave,splash,diver,aloha,vacation",
+  medieval:"knight,crusader,paladin,king,queen,dragon,viking,squire,wizard,sorcer,bard,rogue,barbarian,lord,sir ",
+  pirate:"pirate,corsair,captain,buccaneer,sailor,kraken,privateer,swashbuckler",
+  space:"space,galactic,cosmic,astro,star,nebula,lunar,moon,orbit,comet,celestial,alien",
+  cyberpunk:"cyber,neon,glitch,synth,circuit,hacker,android,mecha,chrome,augment",
+  japan:"samurai,ninja,oni,shogun,ronin,sakura,kabuki,shrine,yokai,koi,shinobi,kimono",
+  western:"cowboy,sheriff,outlaw,bandit,deadlock,desperado,gunslinger,rodeo,western",
+  mythology:"zeus,anubis,odin,thor,valkyrie,medusa,hades,pharaoh,athena,poseidon,sphinx,norse,god",
+  sports:"sport,skater,hockey,football,soccer,racer,boxer,wrestler,luchador,athlet,baseball,ski",
+  music:"rock,punk,dj,pop,idol,jazz,disco,rhythm,singer,maestro",
+  animal:"cat,wolf,tiger,dragon,bear,bunny,rabbit,fox,bird,raven,owl,shark,panda,lion,frog,snake",
+  royalty:"king,queen,prince,royal,emperor,empress,regal,noble,lord,crown",
+  angel:"angel,seraph,valkyrie,celestial,winged,halo",
+  villain:"talon,demon,devil,evil,villain,dark,doom,sinister",
+  fire:"fire,flame,blaze,inferno,magma,ember,phoenix,lava",
+  ice:"ice,frost,snow,glacial,arctic,polar,cryo"
+};
+const ALL = Object.entries(ROSTER).flatMap(([role,names]) => names.map(name => ({name, role, skins:null})))
+  .sort((a,b) => a.name.localeCompare(b.name));
+const $ = id => document.getElementById(id);
+const store = {
+  get(k,d){try{return JSON.parse(localStorage.getItem(k)) ?? d}catch{return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+};
+const picks = store.get("sw-picks",{});   // {theme: {"Hero|Skin": true/false}}
+const chosen = {};
+const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+
+function jsonp(url){
+  return new Promise((ok,bad) => {
+    const cb = "sw_" + Math.random().toString(36).slice(2), tag = document.createElement("script");
+    const end = () => { clearTimeout(t); tag.remove(); window[cb] = () => {} };
+    const t = setTimeout(() => { end(); bad(new Error("wiki timed out")) }, 20000);
+    window[cb] = d => { end(); ok(d) };
+    tag.onerror = () => { end(); bad(new Error("wiki blocked or unreachable")) };
+    tag.src = url.replace("&origin=*","").replace("origin=*&","") + "&callback=" + cb;
+    document.head.append(tag);
+  });
+}
+async function getJSON(url){
+  try{
+    const res = await fetch(url, {signal:AbortSignal.timeout(20000)});
+    if(!res.ok) throw new Error("wiki error " + res.status);
+    return await res.json();
+  }catch{ return jsonp(url) }
+}
+
+let lastError = "";
+async function query(params){
+  const out = [];
+  let cont = {};
+  do{
+    const url = API + "?" + new URLSearchParams({action:"query",format:"json",origin:"*",
+      prop:"imageinfo",iiprop:"url",iiurlwidth:"400",...params,...cont});
+    const data = await getJSON(url);
+    if(data.error) throw new Error(data.error.code);
+    out.push(...Object.values(data.query?.pages || {}));
+    cont = data.continue;
+  }while(cont);
+  return out;
+}
+
+async function loadHero(hero){
+  const found = new Map();
+  for(const n of [hero.name, ...(ALIAS[hero.name]||[])]){
+    if(n.includes(":")) continue;
+    const esc = n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const pattern = new RegExp("^File:" + esc + " Skin (.+)\\.(png|jpe?g|webp)$","i");
+    const tries = await Promise.allSettled([
+      query({generator:"categorymembers",gcmtitle:`Category:${n} skins`,gcmtype:"file",gcmlimit:"50"}),
+      query({generator:"allimages",gaiprefix:`${n} Skin `,gailimit:"50"})
+    ]);
+    tries.forEach(t => { if(t.status === "rejected") lastError = t.reason.message });
+    if(tries.every(t => t.status === "rejected")) throw tries[0].reason;
+    for(const p of tries.flatMap(t => t.value || [])){
+      const m = p.title.match(pattern), info = p.imageinfo?.[0];
+      if(!m || !info || /\bweapon\b|\?\?\?/i.test(m[1])) continue;
+      found.set(m[1], {n:m[1], img:info.thumburl || info.url});
+    }
+  }
+  return [...found.values()].sort((a,b) => a.n.localeCompare(b.n));
+}
+
+let loadId = 0;
+async function loadAll(force){
+  const id = ++loadId;
+  const cache = store.get("sw-cache",null);
+  if(!force && cache && Date.now()-cache.t < 12*3600e3){
+    ALL.forEach(h => h.skins = cache.d[h.name] ?? null);
+    if(ALL.every(h => h.skins?.length)){ render(); return warm() }
+  }
+  ALL.forEach(h => h.skins = null);
+  const queue = [...ALL];
+  let done = 0, failed = 0;
+  render();
+  await Promise.all(Array.from({length:4}, async () => {
+    let h;
+    while((h = queue.shift()) && id === loadId){
+      try{ h.skins = await loadHero(h) }catch(e){ h.skins = []; failed++; lastError = e.message }
+      if(++done % 5 === 0) render();
+    }
+  }));
+  if(id !== loadId) return;
+  const saved = store.get("sw-cache",null) || store.get("sw-cache2",null);
+  if(saved) ALL.forEach(h => { if(!h.skins.length) h.skins = saved.d[h.name] || [] });
+  if(!failed && ALL.some(h => h.skins.length)) store.set("sw-cache",{t:Date.now(), d:Object.fromEntries(ALL.map(h => [h.name,h.skins]))});
+  render();
+  if(failed){ summary += ` ${failed} heroes failed to load.`; status() }
+  warm();
+}
+function warm(){
+  if(!ALL.some(h => h.skins.length)) return openSite();
+  loadText().catch(() => {});
+  scan().then(() => { openSite(); runAI() });
+}
+
+function words(theme){
+  const extra = Object.entries(THEMES).filter(([k]) => theme === k || theme.split(/\s+/).includes(k)).flatMap(([,v]) => v.split(","));
+  return [theme, ...extra];
+}
+// Short words must start a word, so "ice" does not match "Police"
+function hit(skin, list){
+  const s = norm(skin);
+  return list.some(w => w.length < 5 ? new RegExp("(^|[^a-z])" + w.replace(/[.]/g,"\\.")).test(s) : s.includes(w));
+}
+
+// ---- AI: a free CLIP model that runs in the visitor's browser and looks at the pictures
+const LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+const vecs = new Map();            // image url -> embedding
+let ai, aiBusy = false, aiNote = "", themeVec = null, themeFor = null;
+const unit = a => { const n = Math.hypot(...a); return Array.from(a, x => x/n) };
+const dot = (a,b) => a.reduce((t,x,i) => t + x*b[i], 0);
+
+function db(){
+  return new Promise(ok => {
+    try{
+      const r = indexedDB.open("skinwars",1);
+      r.onupgradeneeded = () => r.result.createObjectStore("v");
+      r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
+    }catch{ ok(null) }
+  });
+}
+const dbDo = (d,mode,fn) => new Promise(ok => {
+  if(!d) return ok();
+  const r = fn(d.transaction("v",mode).objectStore("v"));
+  r.onsuccess = () => ok(r.result); r.onerror = () => ok();
+});
+
+// Two halves: a text reader (quick, needed by everyone) and a picture reader
+// (only needed for skins that are not already in ai-index.json)
+const ID = "Xenova/clip-vit-base-patch32";
+let lib, textAI, visionAI;
+const getLib = () => lib ||= import(LIB);
+
+function loadText(){
+  return textAI ||= (async () => {
+    const T = await getLib();
+    const [tok,model] = await Promise.all([T.AutoTokenizer.from_pretrained(ID),
+      T.CLIPTextModelWithProjection.from_pretrained(ID,{dtype:"q8"})]);
+    return async str => unit((await model(tok([str],{padding:true,truncation:true}))).text_embeds.data);
+  })().catch(e => { textAI = null; throw e });
+}
+function loadVision(){
+  return visionAI ||= (async () => {
+    const T = await getLib(), proc = await T.AutoProcessor.from_pretrained(ID);
+    const make = o => T.CLIPVisionModelWithProjection.from_pretrained(ID,o);
+    let model;
+    try{                                  // graphics card is many times faster
+      if(!await navigator.gpu?.requestAdapter()) throw 0;
+      model = await make({device:"webgpu",dtype:"fp16"});
+    }catch{ model = await make({dtype:"q8"}) }
+    return {
+      read: url => T.RawImage.read(url.replace("/scale-to-width-down/400","/scale-to-width-down/224")),
+      embed: async imgs => {
+        const {data,dims} = (await model(await proc(imgs))).image_embeds;
+        return imgs.map((_,i) => unit(data.slice(i*dims[1],(i+1)*dims[1])));
+      }
+    };
+  })().catch(e => { visionAI = null; throw e });
+}
+
+// ai-index.json: the picture analysis done once, shared with every visitor
+const pack = v => btoa(String.fromCharCode(...v.map(x => Math.round(Math.max(-1,Math.min(1,x*4))*127) & 255)));
+const unpack = t => unit(Array.from(atob(t), c => (c.charCodeAt(0) << 24 >> 24)/508));
+const indexReady = fetch("ai-index.json").then(r => r.ok ? r.json() : {})
+  .then(j => Object.entries(j).forEach(([url,t]) => vecs.set(url,unpack(t)))).catch(() => {});
+
+function saveIndex(){
+  const out = Object.fromEntries([...vecs].map(([url,v]) => [url,pack(v)]));
+  const link = el("a",{download:"ai-index.json", href:URL.createObjectURL(new Blob([JSON.stringify(out)],{type:"application/json"}))});
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+async function runAI(){
+  const theme = $("theme").value.trim();
+  if(!theme || !ALL.some(h => h.skins?.length)) return;
+  try{
+    aiNote = "AI is reading your theme..."; status();
+    const [text] = await Promise.all([loadText(), indexReady]);
+    const [want, base] = await Promise.all([
+      text(`a video game character with a ${theme} costume`), text("a video game character")]);
+    if($("theme").value.trim() !== theme) return;
+    themeVec = want.map((x,i) => x - base[i]); themeFor = norm(theme);
+    aiNote = "AI sorted the skins."; render();
+    await scan();
+  }catch(e){
+    aiNote = "AI could not start (" + e.message + "). Matching by skin name instead."; status();
+  }
+}
+
+async function scan(){
+  if(aiBusy) return;
+  aiBusy = true;
+  try{
+    await indexReady;
+    const d = await db(), todo = [];
+    for(const s of ALL.flatMap(h => h.skins || [])){
+      if(vecs.has(s.img)) continue;
+      const v = await dbDo(d,"readonly",o => o.get(s.img));
+      if(v) vecs.set(s.img,v); else todo.push(s.img);
+    }
+    let done = 0, bad = 0;
+    if(todo.length){
+      aiNote = "Getting the picture reader..."; status();
+      const vision = await loadVision();
+      for(let i = 0; i < todo.length; i += 8){
+        const urls = todo.slice(i,i+8);
+        const got = await Promise.allSettled(urls.map(vision.read));   // download 8 at once
+        const ok = urls.map((url,k) => ({url, img:got[k].value})).filter(x => x.img);
+        bad += urls.length - ok.length;
+        if(ok.length){
+          const out = await vision.embed(ok.map(x => x.img));
+          ok.forEach((x,k) => { vecs.set(x.url,out[k]); dbDo(d,"readwrite",o => o.put(out[k],x.url)) });
+        }
+        done += urls.length;
+        if(bad === done && bad >= 16) throw new Error("it cannot read the skin pictures");
+        aiNote = `AI is looking at new skins: ${done}/${todo.length}.`;
+        if(i % 160 === 152) render(); else status();
+      }
+    }
+    aiNote = bad ? `AI finished. It could not read ${bad} pictures.` : "AI has looked at every skin.";
+    $("save").hidden = !vecs.size;
+    render();
+  }catch(e){
+    aiNote = "AI could not look at pictures (" + e.message + ")."; status();
+  }finally{ aiBusy = false }
+}
+
+// ---- matching and drawing
+function words(theme){
+  const extra = Object.entries(THEMES).filter(([k]) => theme === k || theme.split(/\s+/).includes(k)).flatMap(([,v]) => v.split(","));
+  return [theme, ...extra];
+}
+// Short words must start a word, so "ice" does not match "Police"
+function hit(skin, list){
+  const s = norm(skin);
+  return list.some(w => w.length < 5 ? new RegExp("(^|[^a-z])" + w.replace(/[.]/g,"\\.")).test(s) : s.includes(w));
+}
+
+// Best skins first, plus which of them count as a match
+function rank(theme){
+  const list = words(theme), mine = picks[theme] || {}, score = new Map();
+  if(themeFor === theme) vecs.forEach((v,url) => score.set(url, dot(v,themeVec)));
+  const all = [...score.values()];
+  const mean = all.reduce((a,b) => a+b, 0) / (all.length || 1);
+  const sd = Math.sqrt(all.reduce((a,b) => a+(b-mean)**2, 0) / (all.length || 1));
+  return h => {
+    const rows = h.skins.map(s => {
+      const named = hit(s.n, list), v = score.get(s.img);
+      const z = v === undefined || !sd ? 0 : (v-mean)/sd;
+      return {s, fit: mine[h.name+"|"+s.n] ?? (named || z > 1.2), points: z + (named ? 3 : 0)};
+    });
+    rows.sort((a,b) => b.fit - a.fit || b.points - a.points);
+    return {sorted: rows.map(r => r.s), match: rows.filter(r => r.fit).map(r => r.s)};
+  };
+}
+
+let summary = "Loading skins...";
+function status(){
+  $("status").textContent = summary + (aiNote ? " " + aiNote : "");
+  if($("gate").hidden) return;
+  const msg = /new skins|picture reader/.test(aiNote) ? aiNote : summary;
+  $("gatemsg").textContent = msg;
+  const n = msg.match(/(\d+)\/(\d+)/);
+  if(n){ $("bar").max = +n[2]; $("bar").value = +n[1] } else $("bar").removeAttribute("value");
+}
+const openSite = () => { $("gate").hidden = true };
+
+function render(){
+  const theme = norm($("theme").value.trim()), role = $("role").value, ranker = rank(theme);
+  const rows = ALL.filter(h => !role || h.role === role).map(h => {
+    if(!h.skins) return {h, sorted:[], match:[]};
+    return {h, ...(theme ? ranker(h) : {sorted:h.skins, match:h.skins})};
+  });
+  rows.sort((a,b) => !!b.match.length - !!a.match.length);   // every hero always shows
+  // with a theme on, only fitting skins and the heroes who have them
+  const shown = theme && ALL.some(h => h.skins?.length) ? rows.filter(r => r.match.length).map(r => ({...r, sorted:r.match})) : rows;
+  $("grid").replaceChildren(...shown.map(r => card(r.h, r.sorted, r.match, theme)));
+  const waiting = ALL.filter(h => !h.skins).length, total = ALL.reduce((t,h) => t + (h.skins?.length || 0), 0);
+  if(waiting) summary = `Loading skins... ${ALL.length-waiting}/${ALL.length} heroes.`;
+  else if(!total) summary = `No skins loaded (${lastError || "the wiki returned no pictures"}). Open this page in Chrome or Safari, not a file preview, then press "Update skins".`;
+  else summary = theme ? `${rows.filter(r => r.match.length).length} heroes have a match for "${theme}".` : `${total} skins loaded.`;
+  status();
+}
+
+function el(tag, props){ return Object.assign(document.createElement(tag), props) }
+
+function card(h, sorted, match, theme){
+  const c = el("section",{className:"card"});
+  const title = el("h2",{textContent:h.name});
+  title.append(el("small",{textContent: !h.skins ? "loading" : !theme ? `${h.role} · ${sorted.length}` : match.length ? `${h.role} · ${match.length} match` : "closest"}));
+  const sel = el("select",{ariaLabel:h.name+" skin", disabled:!sorted.length});
+  const pic = el("img",{className:"pic", loading:"lazy", referrerPolicy:"no-referrer", hidden:true});
+  const name = el("div",{className:"name"});
+  const tools = el("div",{className:"tools"});
+  if(!sorted.length) sel.append(el("option",{value:"",textContent: h.skins ? "No skins loaded" : "Loading..."}));
+  sorted.forEach(s => sel.append(el("option",{value:s.n,textContent:(theme && match.includes(s) ? "★ " : "") + s.n})));
+  const show = n => {
+    const s = sorted.find(x => x.n === n);
+    pic.hidden = !s; name.textContent = s ? s.n : "";
+    if(s){ pic.src = s.img; pic.alt = `${h.name}: ${s.n}` }
+    tools.textContent = "";
+    if(!theme || !s) return;
+    const key = h.name+"|"+s.n, fits = match.includes(s);
+    const b = el("button",{textContent: fits ? "Doesn't fit theme" : "Add to theme"});
+    b.onclick = () => { (picks[theme] ||= {})[key] = !fits; store.set("sw-picks",picks); chosen[h.name] = s.n; render() };
+    tools.append(b);
+  };
+  sel.onchange = () => { chosen[h.name] = sel.value; show(sel.value) };
+  if(sorted.some(s => s.n === chosen[h.name])) sel.value = chosen[h.name];
+  show(sel.value);
+  c.append(title, sel, pic, name, tools);
+  return c;
+}
+
+for(const t of Object.keys(THEMES)){
+  $("themes").append(el("option",{value:t}));
+  const b = el("button",{className:"chip",textContent:t});
+  b.onclick = () => { $("theme").value = t; go() };
+  $("chips").append(b);
+}
+let timer;
+function go(){ render(); if(!ALL.some(h => !h.skins)) runAI() }
+$("theme").oninput = () => { clearTimeout(timer); timer = setTimeout(go, 900) };
+$("role").onchange = () => render();
+$("random").onclick = () => { const k = Object.keys(THEMES); $("theme").value = k[Math.random()*k.length|0]; go() };
+$("skip").onclick = openSite;
+$("save").onclick = saveIndex;
+$("refresh").onclick = () => loadAll(true);
+loadAll(false);
+</script>
+</body>
+</html>
